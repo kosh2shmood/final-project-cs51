@@ -1,0 +1,81 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\title{Implementing Lexical Scoping in MiniML}
+\author{Bohdan Koshevoi}
+\date{May 7, 2025}
+
+\begin{document}
+\maketitle
+
+\section{Motivation}
+OCaml uses lexical scope: the meaning of each variable reference is determined by the program’s textual structure rather than the call‐time environment. To model this correctly in our MiniML interpreter, we must capture the environment present when a function is defined and use that environment when the function is later applied. Without lexical semantics, we cannot fully replicate the intended semantics of expressions in environemnt semantics, so I decided to implement lexical semantics in our MiniML.
+
+\section{Closure Representation}
+First of all, the interpreter’s value type in \texttt{evaluation.ml} was already extended to include closures, so the following value type allows us to implement lexical semantics:
+\begin{verbatim}
+  type value =
+    | Val      of Expr.expr
+    | Closure  of Expr.expr * Env.env
+\end{verbatim}
+
+\section{Evaluator Adjustments}
+Let us consider the main adjustments to the evaluator compared to dynamic environment semantics. In the lexically‐scoped evaluator \texttt{eval\_l : Expr.expr -> Env.env -> Env.value}:
+\begin{enumerate}
+  \item \textbf{Function creation:}  
+    \begin{verbatim}
+      | Fun(x,body) ->
+          Closure (Fun(x,body), env)
+    \end{verbatim}
+    captures the current \texttt{env} as \texttt{env\_def}.
+
+  \item \textbf{Application:}  
+    \begin{verbatim}
+      | App(fn,arg) ->
+          Closure (Fun(x,body), env_def) = eval_l fn env in
+          let v_arg = eval_l arg env in
+          let env'  = Env.extend env_def x (ref v_arg) in
+          eval_l body env'
+    \end{verbatim}
+    We extend the saved environment \texttt{env\_def} (not the caller’s) with the argument binding \texttt{x ↦ v\_arg}, ensuring free variables in \texttt{body} resolve to their definition‐time bindings.
+
+\end{enumerate}
+
+\section{Recursive \texttt{let rec}}
+To support recursion, we implement \texttt{Letrec(x,D,B)} in five steps:
+\begin{enumerate}
+  \item Extend \texttt{env} with \texttt{x ↦ Unassigned}:
+    \begin{verbatim}
+      let placeholder = ref (Val Unassigned) in
+      let env_x = Env.extend env x placeholder
+    \end{verbatim}
+  \item Evaluate the definition \texttt{D} in \texttt{env\_x} to get \texttt{v\_D}:
+    \begin{verbatim}
+      let v_d = eval_l D env_x
+    \end{verbatim}
+  \item Mutate the placeholder to \texttt{v\_D} (tying the knot):
+    \begin{verbatim}
+      placeholder := v_d
+    \end{verbatim}
+    Now a closure created in step 2 that captured \texttt{env\_x} will find its own binding for \texttt{x}.
+  \item Evaluate the body \texttt{B} in \texttt{env\_x}:
+    \begin{verbatim}
+      eval_l B env_x
+    \end{verbatim}
+  \item Return that result.
+\end{enumerate}
+
+\section{Testing}
+Comprehensive unit tests have been added in \texttt{miniml\_tests.ml}, verifying:
+\begin{itemize}
+  \item \textbf{Static vs.\ dynamic scope:}  
+    \texttt{eval\_d} yields 5 vs.\ \texttt{eval\_l} yields 4 on
+    \texttt{let x=1 in let f=fun y->x+y in let x=2 in f 3}.
+  \item \textbf{Closures:} Nested functions correctly capture their defining environments.
+  \item \textbf{Recursion:} Factorial and other recursive definitions compute correctly under \texttt{eval\_l}.
+  \item \textbf{Error conditions:} Unassigned recursion and type mismatches raise \texttt{EvalError}.
+\end{itemize}
+
+\end{document}
+
